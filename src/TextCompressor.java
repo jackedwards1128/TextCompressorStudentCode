@@ -25,133 +25,202 @@
  *  The {@code TextCompressor} class provides static methods for compressing
  *  and expanding natural language through textfile input.
  *
- *  @author Zach Blick, YOUR NAME HERE
+ *  @author Zach Blick, Jack Edwards
  */
 public class TextCompressor {
 
-    private static int RADIX = 28;
+    private static final int RADIX = 28;
+    private static final int CODE_FOR_EOF = 128;
 
     private static void compress() {
 
-        while (!BinaryStdIn.isEmpty()) {
+        // Read in text and declare variable for the amount of bits allocated to each code. This
+        // is not a final variable (constant) since my code-length optimizer must change it until
+        // finding an optimal value
+        String text = BinaryStdIn.readString();
+        int BITS_PER_CODE = 15;
 
-            long hash = 0;
-            for (int i = 0; i < 13; i++) {
+//         I've commented out my code-size optimizer, because it takes a very long time for
+//         shakespeare, and I don't want you to have to wait for this to run for you to test
+//         my code. In the future I may implement a sort of searching method for this optimizer,
+//         where it doesn't just increment by one each time, but instead takes educated guesses
+//         until it finds the optimal length.
 
-                char nextChar = BinaryStdIn.readChar();
-                nextChar = Character.toUpperCase(nextChar);
+//        int size = Integer.MAX_VALUE;
+//        int lastSize;
 
-                int charValue;
+//        do {
+//            lastSize = size;
+//            size = LZWSizeGauge(text, BITS_PER_CODE) * BITS_PER_CODE;
+//            map[BITS_PER_CODE] = size;
+//            BITS_PER_CODE += 5;
+//        } while (size < lastSize);
 
-                if (Character.isAlphabetic(nextChar))
-                    charValue = (nextChar - 'A');
-                else if (nextChar == ' ')
-                    charValue = 26;
-                else if (nextChar == '\r') {
-                    i--;
-                    continue;
-                } else
-                    charValue = 27;
+        // Compress text
+        LZWCompress(text, BITS_PER_CODE);
+    }
 
-//                } else if (nextChar == '\'')
-//                    charValue = 27;
+    // Uses Lempel-Ziv-Welch Compression to compress UTF-8 text
+    private static void LZWCompress(String text, int BITS_PER_CODE) {
 
-                hash *= RADIX;
-                hash += charValue;
+        // File header which establishes the amount of bits allocated to each code
+        BinaryStdOut.write((byte)BITS_PER_CODE);
+
+        // Use a TST to store codes, since TSTs allow lookups of strings with
+        // logarithmic time complexity
+        TST tst = new TST();
+
+        // Fill TST with the first 128 characters from ASCII
+        for (int i = 0; i < CODE_FOR_EOF; i++) {
+            tst.insert("" + (char) i, i);
+        }
+
+        // Code 128 is reserved for the end-of-file escape character
+        int nextAvailableCode = CODE_FOR_EOF + 1;
+
+        while (true) {
+            // Find the longest code we have to represent the text we are looking at
+            String prefix = tst.getLongestPrefix(text);
+
+            // Find the number of this code and write it out to the file
+            int code = tst.lookup(prefix);
+            BinaryStdOut.write(code, BITS_PER_CODE);
+
+            // Check whether there is another available code using wonderful bitwise knowledge
+            // acquired from Mr. Blick's informative Jeopardy game
+            if (nextAvailableCode < (1 << BITS_PER_CODE) && text.length() > prefix.length()) {
+                // If there is, add the new code (which is our prefix with the next letter
+                // in the text) to the TST
+                String newCode = prefix + text.charAt(prefix.length());
+                tst.insert(newCode, nextAvailableCode++);
             }
-            BinaryStdOut.write(hash);
+
+            // Check if we have reached the end of the text, and if so, write the
+            // end-of-file escape character
+            if (prefix.length() >= text.length()) {
+                BinaryStdOut.write(CODE_FOR_EOF, BITS_PER_CODE);
+                break;
+            }
+
+            // Use substring to move forward in the text, past our prefix
+            text = text.substring(prefix.length());
         }
 
         BinaryStdOut.close();
     }
 
+    // Used for determining the compressed size of a LZW-algorithm that uses a given amount of
+    // bits for each code
+    private static int LZWSizeGauge(String text, int BITS_PER_CODE) {
+        // Initialize variable used to determine amount of compressed codes
+        int codeCount = 0;
+
+        // Use a TST to store codes, since TSTs allow lookups of strings with
+        // logarithmic time complexity
+        TST tst = new TST();
+
+        // Fill TST with the first 128 characters from ASCII
+        for (int i = 0; i < CODE_FOR_EOF; i++) {
+            tst.insert("" + (char) i, i);
+        }
+
+        // Code 128 is reserved for the end-of-file escape character
+        int nextAvailableCode = CODE_FOR_EOF + 1;
+
+
+        while (true) {
+            // Find the longest code we have to represent the text we are looking at
+            String prefix = tst.getLongestPrefix(text);
+
+            // Check whether there is another available code using wonderful bitwise knowledge
+            // acquired from Mr. Blick's informative Jeopardy game
+            if (nextAvailableCode < (1 << BITS_PER_CODE) && text.length() > prefix.length()) {
+                // If there is, add the new code (which is our prefix with the next letter
+                // in the text) to the TST
+                String newCode = prefix + text.charAt(prefix.length());
+                tst.insert(newCode, nextAvailableCode++);
+            }
+
+            // Check if we have reached the end of the text, and if so, write the
+            // end-of-file escape character
+            if (prefix.length() >= text.length()) {
+                BinaryStdOut.write(CODE_FOR_EOF, BITS_PER_CODE);
+                break;
+            }
+
+            // Use substring to move forward in the text, past our prefix
+            text = text.substring(prefix.length());
+
+            codeCount++;
+        }
+
+        return codeCount;
+    }
+
+    // Function that is given a compressed text file, compressed using Lempel-Ziv-Welch
+    // compression, and expands it to UTF-8 text
     private static void expand() {
 
+        // Read file header which stores the number of bits allocated to store each code
+        int BITS_PER_CODE = BinaryStdIn.readByte();
 
-        while (!BinaryStdIn.isEmpty()) {
+        // Initialize map, which will store all of our codes that we acquire as we expand
+        // the file
+        String[] map = new String[(1 << BITS_PER_CODE)];
 
-            long hash = BinaryStdIn.readLong();
+        // Fill the first 128 places in the map with the first 128 characters of ASCII
+        for (int i = 0; i < CODE_FOR_EOF; i++) {
+            map[i] = "" + (char)i;
+        }
 
-            int[] nextString = new int[13];
+        // Code 128 is reserved for the end-of-file escape character
+        int nextAvailableCode = CODE_FOR_EOF + 1;
 
-            // going from 16 (base 10) to 0121 (base 3)
-            // is 16 bigger than or equal to 3^3 (27) ? No
-            // is 16 bigger than or equal to 3^2 (9) ? Yes
-            // Okay, is 16 bigger than or equal to (3^2)*2  (18) ? No
-            // Is 16 bigger than or equal to (3^2)*1 (9) ? Yes
-            // Okay, there's a 1 in the (3^2) place.
-            // Now our number is 16 - (3^2)*1, which is 7
+        // Read in the first code
+        int currentCode = 0;
+        for(int i = 0; i < BITS_PER_CODE; i++) {
+            currentCode <<= 1;
+            if (BinaryStdIn.readBoolean()) {
+                currentCode++;
+            }
+        }
 
-            // is 7 bigger than or equal to (3^1) ? Yes
-            // Okay, is 7 bigger than or equal to (3^1)*2  (6) ? Yes
-            // Okay, there's a 2 in the (3^1) place.
-            // Now our number is 7 - (3^1)*2, which is 1
-
-            // is 1 bigger than or equal to (3^0) (1) ? Yes
-            // Okay, is 1 bigger than or equal to (3^0)*2 (2) ? No
-            // Okay, is 1 bigger than or equal to (3^0)*1 (1) ? Yes
-            // Okay, there's a 1 in the (3^0) place.
-            // Now our number is 1 - (3^0)*1, which is 0
-
-            // currentDigit will go from 13 to 1, not 12 to 0
-
-//            for (int i = 0; i < 13; i++) {
-
-                int currentDigit = 13;
-
-                while (hash > 0) {
-                    if (hash >= myPow(RADIX, currentDigit-1)) {
-                        int coefficient = RADIX - 1;
-
-                        // while loop ends when hash is bigger than or equal to (r ^ cD) * c
-                        while (hash < coefficient * myPow(RADIX, currentDigit-1)) {
-                            coefficient--;
-                        }
-
-                        nextString[currentDigit-1] = coefficient;
-
-                        hash -= coefficient * myPow(RADIX, currentDigit-1);
-                    }
-
-                    currentDigit--;
+        while (true) {
+            // Read in the following code
+            int nextCode = 0;
+            for(int i = 0; i < BITS_PER_CODE; i++) {
+                nextCode <<= 1;
+                if (BinaryStdIn.readBoolean()) {
+                    nextCode++;
                 }
-//            }
-
-            String finalNewString = "";
-
-            for (int j = 12; j >= 0; j--) {
-                finalNewString = finalNewString + intToChar(nextString[j]);
             }
 
-            BinaryStdOut.write(finalNewString);
+            // Write out the expanded counterpart to the read code
+            BinaryStdOut.write(map[currentCode]);
+
+            // Cease expansion once end-of-file escape character is reached
+            if (nextCode == CODE_FOR_EOF)
+                break;
+
+            // Use the next code in the text to determine the code to add to the map
+            String codeToAdd;
+            if (nextCode < nextAvailableCode) {
+                codeToAdd = map[currentCode] + map[nextCode].charAt(0);
+            } else {
+                // For the edge case in which a code was used directly after being added
+                // to the collection of codes (during compression), we know the first letter
+                // of the next code MUST be the first letter of the current code
+                codeToAdd = map[currentCode] + map[currentCode].charAt(0);
+            }
+
+            // Add the code itself to the map
+            if (nextAvailableCode < (1 << BITS_PER_CODE))
+                map[nextAvailableCode++] = codeToAdd;
+
+            currentCode = nextCode;
         }
 
         BinaryStdOut.close();
-    }
-
-    public static char intToChar(int n) {
-        if (n <= 25) {
-            return (char)(n + 'a');
-        } else if (n == 26) {
-            return ' ';
-        }
-//        else if (n == 27) {
-//            return '\'';
-//        }
-        return '\n';
-    }
-
-    // Returns x^n
-    public static long myPow(int x, int n) {
-        if (n == 0)
-            return 1;
-
-        long answer = x;
-
-        for (int i = 0; i < n-1; i++) {
-            answer *= x;
-        }
-        return answer;
     }
 
     public static void main(String[] args) {
